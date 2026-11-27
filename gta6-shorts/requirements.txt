@@ -1,0 +1,5 @@
+faster-whisper>=1.1
+yt-dlp
+anthropic>=0.75
+numpy
+pydantic>=2
