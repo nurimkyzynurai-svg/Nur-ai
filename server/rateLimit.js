@@ -1,7 +1,9 @@
-// Simple in-memory rate limiter (per IP, sliding window). Good enough for one server;
-// use a shared store (e.g. Redis or the database) if you run several servers.
+// Simple in-memory rate limiter (sliding window), per IP by default or per any key (e.g. the account).
+// Good enough for one server; use a shared store (e.g. Redis or the database) if you run several servers.
 
-export function rateLimit({ windowMs, max, message }) {
+const byIp = (req) => req.ip || req.socket.remoteAddress || 'unknown'
+
+export function rateLimit({ windowMs, max, message, key = byIp, skip = () => false }) {
   const hits = new Map() // ip -> timestamps
   setInterval(() => {
     const cutoff = Date.now() - windowMs
@@ -13,7 +15,8 @@ export function rateLimit({ windowMs, max, message }) {
   }, windowMs).unref()
 
   return (req, res, next) => {
-    const ip = req.ip || req.socket.remoteAddress || 'unknown'
+    if (skip(req)) return next()
+    const ip = key(req)
     const now = Date.now()
     const recent = (hits.get(ip) || []).filter((t) => t > now - windowMs)
     if (recent.length >= max) {

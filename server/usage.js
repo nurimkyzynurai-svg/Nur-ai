@@ -3,11 +3,26 @@ import { readJSON, updateJSON } from './store.js'
 
 // Free-generation limit, counted on the server per account (data/usage.json).
 // One Create Content run = 1 generation. Each produced Content Plan day = 1 generation.
+// "Improve it" doesn't use a generation, but each account gets FREE_IMPROVES_PER_DAY of them (UTC day).
 // Emails in ADMIN_EMAILS (the founder/team, see admins.js) have no limit.
 
 const FILE = 'usage.json'
 const num = (v, d) => (Number.isInteger(Number(v)) && Number(v) >= 0 ? Number(v) : d)
 export const FREE_GENERATIONS = num(process.env.FREE_GENERATIONS, 3)
+export const FREE_IMPROVES_PER_DAY = num(process.env.FREE_IMPROVES_PER_DAY, 5)
+
+// One limit check at a time per account, so two requests sent at once can't both pass it.
+const userLocks = new Map()
+function withUserLock(userId, fn) {
+  const prev = userLocks.get(userId) || Promise.resolve()
+  const next = prev.then(fn, fn)
+  const tail = next.catch(() => {})
+  userLocks.set(userId, tail)
+  tail.then(() => {
+    if (userLocks.get(userId) === tail) userLocks.delete(userId)
+  })
+  return next
+}
 
 const reserved = new Map() // userId -> generations currently running (not yet counted)
 
@@ -30,7 +45,11 @@ export class LimitError extends Error {
  * Reserves n generations before work starts, so two requests at once can't go over the limit.
  * Returns { commit(k), release() }: commit counts finished generations, release frees the rest.
  */
-export async function reserve(user, n) {
+export function reserve(user, n) {
+  return withUserLock(user.id, () => reserveNow(user, n))
+}
+
+async function reserveNow(user, n) {
   const usage = await getUsage(user)
   if (!usage.unlimited && usage.remaining < n) {
     const message =
@@ -47,11 +66,41 @@ export async function reserve(user, n) {
       if (take <= 0) return
       open -= take
       reserved.set(user.id, Math.max(0, (reserved.get(user.id) || 0) - take))
-      await updateJSON(FILE, {}, (all) => ({ ...all, [user.id]: { used: (all[user.id]?.used || 0) + take, updatedAt: new Date().toISOString() } }))
+      await updateJSON(FILE, {}, (all) => ({ ...all, [user.id]: { ...all[user.id], used: (all[user.id]?.used || 0) + take, updatedAt: new Date().toISOString() } }))
     },
     release() {
       reserved.set(user.id, Math.max(0, (reserved.get(user.id) || 0) - open))
       open = 0
     },
   }
+}
+
+export class ImproveLimitError extends Error {
+  constructor(message) {
+    super(message)
+    this.code = 'IMPROVE_LIMIT_REACHED'
+  }
+}
+
+const today = () => new Date().toISOString().slice(0, 10)
+
+/**
+ * Counts one "Improve it" run for today, or throws ImproveLimitError when the daily limit is used up.
+ * Counted when the run starts, because it costs API calls even if it is stopped halfway.
+ */
+export function useImprove(user) {
+  if (isAdminEmail(user.email)) return Promise.resolve()
+  return withUserLock(user.id, async () => {
+    let allowed = false
+    await updateJSON(FILE, {}, (all) => {
+      const entry = all[user.id] || { used: 0 }
+      const count = entry.improves?.date === today() ? entry.improves.count : 0
+      if (count >= FREE_IMPROVES_PER_DAY) return all
+      allowed = true
+      return { ...all, [user.id]: { ...entry, improves: { date: today(), count: count + 1 }, updatedAt: new Date().toISOString() } }
+    })
+    if (!allowed) {
+      throw new ImproveLimitError(`You’ve used today’s ${FREE_IMPROVES_PER_DAY} “Improve it” runs. You can improve plans again tomorrow, or generate this plan as it is.`)
+    }
+  })
 }

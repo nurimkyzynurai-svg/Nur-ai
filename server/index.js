@@ -9,7 +9,7 @@ import crypto from 'node:crypto'
 import { createFeedback, listFeedback, setFeedbackDone, validateFeedback } from './feedback.js'
 import { rateLimit } from './rateLimit.js'
 import { createSession, deleteSession, registerUser, userFromToken, validateRegistration, verifyLogin } from './users.js'
-import { getUsage, LimitError, reserve } from './usage.js'
+import { getUsage, ImproveLimitError, LimitError, reserve, useImprove } from './usage.js'
 import { friendlyError, MOCK, runAgent } from './claude.js'
 import { comboOf, listBriefs, overview, runBrief, runFounderReport, startScheduler, trackCombo } from './marketIntel.js'
 
@@ -68,9 +68,19 @@ app.get('/api/usage', requireUser, async (req, res) => {
   res.json(await getUsage(req.user))
 })
 
+// Per-account limit on the routes that call Claude, so one account can't fire requests in a loop.
+// Team accounts (ADMIN_EMAILS) are not limited. Runs after requireUser.
+const aiLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: Number(process.env.AI_REQUESTS_PER_10_MIN) || 10,
+  key: (req) => `user:${req.user.id}`,
+  skip: (req) => req.user.isAdmin,
+  message: 'Too many requests from your account. Please wait a few minutes and try again.',
+})
+
 // Short niche label (1–5 words) from the client's description. A tiny call; not counted as a free generation.
 const labelLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 30, message: 'Too many label requests. Please wait a few minutes.' })
-app.post('/api/niche-label', labelLimiter, requireUser, async (req, res) => {
+app.post('/api/niche-label', labelLimiter, requireUser, aiLimiter, async (req, res) => {
   const description = typeof req.body?.description === 'string' ? req.body.description.trim().slice(0, 1000) : ''
   if (description.length < 3) return res.status(400).json({ error: 'Describe your niche first.' })
   if (MOCK) return res.json({ label: cleanNicheLabel(fallbackNicheLabel(description)), source: 'fallback' })
@@ -132,7 +142,7 @@ async function streamJob(res, run) {
 }
 
 // One Create Content run = 1 free generation (counted only when it finishes).
-app.post('/api/generate', requireUser, async (req, res) => {
+app.post('/api/generate', requireUser, aiLimiter, async (req, res) => {
   const { input, error } = readContentRequest(req.body)
   if (error) return res.status(400).json({ error })
   let slot
@@ -155,8 +165,8 @@ app.post('/api/generate', requireUser, async (req, res) => {
 })
 
 // Content Plan: "Improve it" proposes changes; "generate" produces every day.
-// "Improve it" doesn't use a generation, but needs at least one left (it still costs API calls).
-app.post('/api/plan/improve', requireUser, async (req, res) => {
+// "Improve it" doesn't use a generation, but needs at least one left and has a daily limit (it still costs API calls).
+app.post('/api/plan/improve', requireUser, aiLimiter, async (req, res) => {
   const { input, error } = readContentRequest(req.body)
   if (error) return res.status(400).json({ error })
   const usage = await getUsage(req.user)
@@ -169,11 +179,17 @@ app.post('/api/plan/improve', requireUser, async (req, res) => {
   } catch (err) {
     return res.status(400).json({ error: err.message })
   }
+  try {
+    await useImprove(req.user)
+  } catch (err) {
+    if (err instanceof ImproveLimitError) return res.status(429).json({ error: err.message, code: err.code })
+    throw err
+  }
   await streamJob(res, (emit, signal) => runPlanImprove({ ...input, plan }, emit, { signal }))
 })
 
 // Each produced plan day = 1 free generation (failed days are not counted).
-app.post('/api/plan/generate', requireUser, async (req, res) => {
+app.post('/api/plan/generate', requireUser, aiLimiter, async (req, res) => {
   const { input, error } = readContentRequest(req.body)
   if (error) return res.status(400).json({ error })
   let plan
