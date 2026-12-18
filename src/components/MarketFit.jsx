@@ -49,7 +49,7 @@ export default function MarketFitBlock({ fit, brief, compact = false }) {
   const risk = fit.marketRisk
   return (
     <section className={`overflow-hidden rounded-2xl border bg-white ${risk ? 'border-amber-300' : 'border-ink/15'}`}>
-      <div className={`flex flex-wrap items-center justify-between gap-4 ${compact ? 'p-4' : 'p-6'} bg-gradient-to-r from-ink to-[#2a2f7a] text-white`}>
+      <div className={`flex flex-wrap items-center justify-between gap-4 ${compact ? 'p-4' : 'p-6'} bg-gradient-to-r from-ink via-indigo-700 to-pop text-white`}>
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gold">Market Fit</p>
           <h2 className="font-display text-2xl font-semibold">Why this can work now</h2>
