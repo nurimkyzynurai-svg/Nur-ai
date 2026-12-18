@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import DashboardHeader from '../components/DashboardHeader.jsx'
 import NicheField from '../components/NicheField.jsx'
 import VoiceInput from '../components/VoiceInput.jsx'
-import { load } from '../lib/storage.js'
+import { brandKey, dashboardKey, load, save } from '../lib/storage.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import { PLANS } from '../data.js'
 
@@ -53,21 +53,10 @@ const pad = (n) => String(n).padStart(2, '0')
 const toKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 const todayKey = () => toKey(new Date())
 
-function storageKey(email) {
-  return `viply_dashboard_${email}`
-}
-
 function loadState(email) {
-  try {
-    const raw = localStorage.getItem(storageKey(email))
-    if (raw) {
-      const state = JSON.parse(raw)
-      // Older versions filled the calendar with placeholder "autopilot" posts; they were never real content.
-      return { ...state, posts: (state.posts || []).filter((p) => p.source !== 'autopilot') }
-    }
-  } catch {
-    // fall through to defaults
-  }
+  const state = load(dashboardKey(email), null)
+  // Older versions filled the calendar with placeholder "autopilot" posts; they were never real content.
+  if (state) return { ...state, posts: (state.posts || []).filter((p) => p.source !== 'autopilot') }
   return { niche: '', posts: [] }
 }
 
@@ -225,7 +214,7 @@ function DayPanel({ dateKey, posts, onAdd, onDelete, language }) {
 export default function Dashboard() {
   const { user, usage } = useAuth()
   const [state, setState] = useState(() => loadState(user.email))
-  const contentLanguage = load(`viply_brand_${user.email}`, {})?.language || 'English'
+  const contentLanguage = load(brandKey(user.email), {})?.language || 'English'
   const [month, setMonth] = useState(() => {
     const now = new Date()
     return new Date(now.getFullYear(), now.getMonth(), 1)
@@ -233,13 +222,7 @@ export default function Dashboard() {
   const [selected, setSelected] = useState(todayKey())
   const plan = PLANS.find((p) => p.id === user.plan) || PLANS[1]
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(storageKey(user.email), JSON.stringify(state))
-    } catch {
-      // storage unavailable
-    }
-  }, [state, user.email])
+  useEffect(() => save(dashboardKey(user.email), state), [state, user.email])
 
   const upcoming = state.posts.filter((p) => p.date >= todayKey()).length
   const firstName = user.name.split(' ')[0]

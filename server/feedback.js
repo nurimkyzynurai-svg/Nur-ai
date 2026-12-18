@@ -1,9 +1,8 @@
 import crypto from 'node:crypto'
 import { readJSON, updateJSON } from './store.js'
 
-// Feedback storage. Today: a local JSON file (data/feedback.json).
-// To move to Supabase (or any database) later, re-implement these three functions —
-// nothing else in the app touches the file directly.
+// Feedback storage: the "feedback.json" document (Supabase database when set up, else data/feedback.json).
+// Nothing else in the app touches it directly.
 
 const FILE = 'feedback.json'
 const MAX_STORED = 5000 // oldest entries are dropped beyond this, so the file can't grow without limit

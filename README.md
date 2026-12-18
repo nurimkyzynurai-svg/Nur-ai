@@ -40,7 +40,7 @@ The backend (`server/`) is the only place the Anthropic API key is read. It come
 
 - **FAQ** on the landing page (`#faq`). All questions and answers are in `src/content/faq.js`; edit that file to change them.
 - **Feedback:** a "Suggest an idea / Report a problem" button on every dashboard page, plus a contact form in the landing footer. Messages go to `POST /api/feedback` and are saved in `data/feedback.json`.
-  - All storage is in `server/feedback.js`, so moving to Supabase means rewriting only that file.
+  - Stored through `server/store.js`: in the Supabase database when it is set up, otherwise in `data/feedback.json`.
   - Spam protection: 5 messages per 10 minutes per IP (`server/rateLimit.js`), a hidden honeypot field and length limits. IP addresses are not stored.
 - **Admin:** Market Intel → **Feedback** lists messages newest first, with an Open/All filter and a **Done** checkbox.
 - **Contact email:** set `VITE_CONTACT_EMAIL` to show it in the landing footer. Without it, only the form is shown. Behind a hosting proxy, set `TRUST_PROXY=true` so the rate limit sees real visitor IPs.
@@ -95,7 +95,7 @@ To try the app without an API key, set `MOCK_AI=true` in `.env`. The agents will
 
 ## Notes
 
-- **Accounts are on the server:** `data/users.json` stores scrypt-hashed passwords, and `data/sessions.json` stores sessions as hashed tokens. All code is in `server/users.js`, so moving to Supabase means rewriting only that file. Brand DNA, plans and generated content still live in the browser. Accounts made with older versions (browser-only) need to sign up again.
+- **Accounts and data:** with Supabase set up (see `SUPABASE.md`), Supabase Auth confirms each email before the first log-in and handles password resets, and all data lives in the database: free-generation counts, each client's Brand DNA, plans and calendar, feedback and Market Intel. Without Supabase, the server uses local files in `/data` and its own accounts (`server/users.js`), which is fine for development. Storage is in `server/store.js`, accounts in `server/users.js`.
 - **Free early access:** each account gets `FREE_GENERATIONS` (default 3) generations, counted on the server in `data/usage.json` (`server/usage.js`). One Create Content run or one Content Plan day counts as one generation. Failed or stopped work isn't counted. Emails in `ADMIN_EMAILS` have no limit. This list stays on the server and is never part of the website's code. "Improve it" doesn't use a generation, but each account can run it `FREE_IMPROVES_PER_DAY` times a day (default 5), and each account can send `AI_REQUESTS_PER_10_MIN` requests to the AI routes per 10 minutes (default 10). Team accounts have neither limit. When the limit is reached, the app shows a friendly message and a **Join early access** button, and the request appears in Market Intel → Feedback.
 - Autopilot schedules one post per day for the next 30 days, based on your niche. Turning it off removes the upcoming autopilot posts and keeps your manual posts.
 - Content for the agents and the pricing plans is in `src/data.js`.

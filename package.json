@@ -9,10 +9,12 @@
     "dev:api": "node --watch-path=server --watch-path=src/agents server/index.js",
     "build": "vite build",
     "start": "node server/index.js",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "import-data": "node scripts/import-data.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.131.0",
+    "@supabase/supabase-js": "^2.120.1",
     "dotenv": "^18.0.5",
     "express": "^5.2.1",
     "react": "^19.3.0",

@@ -1,12 +1,21 @@
 import { isAdminEmail } from './admins.js'
-import { readJSON, updateJSON } from './store.js'
+import { readJSON, STORAGE, updateJSON } from './store.js'
 
-// Free-generation limit, counted on the server per account (data/usage.json).
+// Free-generation limit, counted on the server: one document per account (usage/<user id>.json).
 // One Create Content run = 1 generation. Each produced Content Plan day = 1 generation.
 // "Improve it" doesn't use a generation, but each account gets FREE_IMPROVES_PER_DAY of them (UTC day).
 // Emails in ADMIN_EMAILS (the founder/team, see admins.js) have no limit.
 
-const FILE = 'usage.json'
+const fileOf = (user) => `usage/${user.id}.json`
+const LEGACY_FILE = 'usage.json' // older versions kept every account in one file (files mode only)
+
+// Today's counts for one account; falls back to the older shared file once.
+async function readEntry(user) {
+  const entry = await readJSON(fileOf(user), null)
+  if (entry) return entry
+  if (STORAGE !== 'files') return { used: 0 }
+  return (await readJSON(LEGACY_FILE, {}))[user.id] || { used: 0 }
+}
 const num = (v, d) => (Number.isInteger(Number(v)) && Number(v) >= 0 ? Number(v) : d)
 export const FREE_GENERATIONS = num(process.env.FREE_GENERATIONS, 3)
 export const FREE_IMPROVES_PER_DAY = num(process.env.FREE_IMPROVES_PER_DAY, 5)
@@ -28,7 +37,7 @@ const reserved = new Map() // userId -> generations currently running (not yet c
 
 export async function getUsage(user) {
   const unlimited = isAdminEmail(user.email)
-  const used = (await readJSON(FILE, {}))[user.id]?.used || 0
+  const used = (await readEntry(user)).used || 0
   const pending = reserved.get(user.id) || 0
   return { used, limit: FREE_GENERATIONS, remaining: unlimited ? null : Math.max(0, FREE_GENERATIONS - used - pending), unlimited }
 }
@@ -66,7 +75,8 @@ async function reserveNow(user, n) {
       if (take <= 0) return
       open -= take
       reserved.set(user.id, Math.max(0, (reserved.get(user.id) || 0) - take))
-      await updateJSON(FILE, {}, (all) => ({ ...all, [user.id]: { ...all[user.id], used: (all[user.id]?.used || 0) + take, updatedAt: new Date().toISOString() } }))
+      const entry = await readEntry(user)
+      await updateJSON(fileOf(user), entry, (e) => ({ ...e, used: (e.used || 0) + take, updatedAt: new Date().toISOString() }))
     },
     release() {
       reserved.set(user.id, Math.max(0, (reserved.get(user.id) || 0) - open))
@@ -92,12 +102,12 @@ export function useImprove(user) {
   if (isAdminEmail(user.email)) return Promise.resolve()
   return withUserLock(user.id, async () => {
     let allowed = false
-    await updateJSON(FILE, {}, (all) => {
-      const entry = all[user.id] || { used: 0 }
-      const count = entry.improves?.date === today() ? entry.improves.count : 0
-      if (count >= FREE_IMPROVES_PER_DAY) return all
+    const entry = await readEntry(user)
+    await updateJSON(fileOf(user), entry, (e) => {
+      const count = e.improves?.date === today() ? e.improves.count : 0
+      if (count >= FREE_IMPROVES_PER_DAY) return e
       allowed = true
-      return { ...all, [user.id]: { ...entry, improves: { date: today(), count: count + 1 }, updatedAt: new Date().toISOString() } }
+      return { ...e, improves: { date: today(), count: count + 1 }, updatedAt: new Date().toISOString() }
     })
     if (!allowed) {
       throw new ImproveLimitError(`You’ve used today’s ${FREE_IMPROVES_PER_DAY} “Improve it” runs. You can improve plans again tomorrow, or generate this plan as it is.`)

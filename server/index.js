@@ -8,7 +8,11 @@ import { cleanPlan, runPlanGenerate, runPlanImprove } from './plan.js'
 import crypto from 'node:crypto'
 import { createFeedback, listFeedback, setFeedbackDone, validateFeedback } from './feedback.js'
 import { rateLimit } from './rateLimit.js'
-import { createSession, deleteSession, registerUser, userFromToken, validateRegistration, verifyLogin } from './users.js'
+import { AUTH_MODE, deleteSession, loginUser, refreshSession, registerUser, resendConfirmation, resetPassword, sendPasswordReset, userFromToken, validatePassword, validateRegistration } from './users.js'
+import { isDisposableEmail } from './disposable.js'
+import { TURNSTILE, verifyTurnstile } from './turnstile.js'
+import { DATA_DIR, STORAGE } from './store.js'
+import { getUserData, saveUserData, USER_DATA_KEYS } from './userData.js'
 import { getUsage, ImproveLimitError, LimitError, reserve, useImprove } from './usage.js'
 import { friendlyError, MOCK, runAgent } from './claude.js'
 import { comboOf, listBriefs, overview, runBrief, runFounderReport, startScheduler, trackCombo } from './marketIntel.js'
@@ -16,10 +20,12 @@ import { comboOf, listBriefs, overview, runBrief, runFounderReport, startSchedul
 const app = express()
 // Behind a reverse proxy (hosting platform), set TRUST_PROXY=true so rate limits see the real client IP.
 app.set('trust proxy', process.env.TRUST_PROXY === 'true')
-app.use(express.json({ limit: '200kb' }))
+// Saved plans can be large, so the route that stores them accepts more; everything else keeps a small limit.
+const smallJson = express.json({ limit: '200kb' })
+app.use((req, res, next) => (req.path.startsWith('/api/me/data/') ? next() : smallJson(req, res, next)))
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, mock: MOCK, hasKey: Boolean(process.env.ANTHROPIC_API_KEY) })
+  res.json({ ok: true, mock: MOCK, hasKey: Boolean(process.env.ANTHROPIC_API_KEY), auth: AUTH_MODE, storage: STORAGE, captcha: TURNSTILE })
 })
 
 // ---------- Accounts ----------
@@ -38,21 +44,69 @@ async function requireUser(req, res, next) {
   }
 }
 
+const emailLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, message: 'Too many emails requested from your network. Please try again later.' })
+const sendError = (res, err, fallback) => res.status(err.status || 500).json({ error: err.status ? err.message : fallback, code: err.code })
+
 app.post('/api/auth/register', registerLimiter, async (req, res) => {
   const { value, error } = validateRegistration(req.body)
   if (error) return res.status(400).json({ error })
+  if (isDisposableEmail(value.email)) return res.status(400).json({ error: 'Please use your regular email address, not a temporary one.' })
+  if (!(await verifyTurnstile(req.body?.captchaToken, req.ip))) return res.status(400).json({ error: 'Please complete the check that you’re human, then try again.', code: 'CAPTCHA_FAILED' })
   try {
-    const user = await registerUser(value)
-    res.status(201).json({ user, token: await createSession(user.id), usage: await getUsage(user) })
+    const out = await registerUser(value)
+    if (out.needsConfirmation) return res.status(201).json(out) // Supabase: log in after confirming the email
+    res.status(201).json({ user: out.user, ...out.session, usage: await getUsage(out.user) })
   } catch (err) {
-    res.status(err.status || 500).json({ error: err.status ? err.message : 'Could not create the account.' })
+    sendError(res, err, 'Could not create the account.')
   }
 })
 
 app.post('/api/auth/login', loginLimiter, async (req, res) => {
-  const user = await verifyLogin(req.body?.email, req.body?.password)
-  if (!user) return res.status(401).json({ error: 'Invalid email or password.' })
-  res.json({ user, token: await createSession(user.id), usage: await getUsage(user) })
+  try {
+    const { user, session } = await loginUser(req.body?.email, req.body?.password)
+    res.json({ user, ...session, usage: await getUsage(user) })
+  } catch (err) {
+    sendError(res, err, 'Could not log in right now.')
+  }
+})
+
+// Supabase access tokens last about an hour; the website swaps the refresh token for a new pair before then.
+app.post('/api/auth/refresh', loginLimiter, async (req, res) => {
+  try {
+    const { user, session } = await refreshSession(req.body?.refreshToken)
+    res.json({ user, ...session })
+  } catch (err) {
+    sendError(res, err, 'Please log in again.')
+  }
+})
+
+app.post('/api/auth/resend-confirmation', emailLimiter, async (req, res) => {
+  try {
+    await resendConfirmation(req.body?.email)
+    res.json({ ok: true })
+  } catch (err) {
+    sendError(res, err, 'Could not send the email.')
+  }
+})
+
+// Always answers the same way, so nobody can find out which emails have accounts.
+app.post('/api/auth/forgot-password', emailLimiter, async (req, res) => {
+  try {
+    await sendPasswordReset(req.body?.email)
+    res.json({ ok: true })
+  } catch (err) {
+    sendError(res, err, 'Could not send the email.')
+  }
+})
+
+app.post('/api/auth/reset-password', loginLimiter, async (req, res) => {
+  if (!validatePassword(req.body?.password)) return res.status(400).json({ error: 'Password must be at least 8 characters.' })
+  try {
+    await resetPassword(req.body?.recoveryToken, req.body.password)
+    res.json({ ok: true })
+  } catch (err) {
+    sendError(res, err, 'Could not change the password.')
+  }
 })
 
 app.get('/api/auth/me', requireUser, async (req, res) => {
@@ -66,6 +120,20 @@ app.post('/api/auth/logout', async (req, res) => {
 
 app.get('/api/usage', requireUser, async (req, res) => {
   res.json(await getUsage(req.user))
+})
+
+// ---------- The client's own saved data (Brand DNA, plans, calendar) ----------
+// Kept on the server so it survives a new browser or device. The browser keeps a copy for speed.
+app.get('/api/me/data', requireUser, async (req, res) => {
+  res.json(await getUserData(req.user))
+})
+
+app.put('/api/me/data/:key', requireUser, express.json({ limit: '3mb' }), async (req, res) => {
+  const key = String(req.params.key)
+  if (!USER_DATA_KEYS.includes(key)) return res.status(404).json({ error: 'Unknown data.' })
+  const value = req.body?.value
+  if (value == null || typeof value !== 'object') return res.status(400).json({ error: 'Nothing to save.' })
+  res.json(await saveUserData(req.user, key, value))
 })
 
 // Per-account limit on the routes that call Claude, so one account can't fire requests in a loop.
@@ -298,6 +366,11 @@ app.get(/^\/(?!api\/).*/, (_req, res) => res.sendFile(path.join(dist, 'index.htm
 const port = Number(process.env.PORT) || 8787
 app.listen(port, () => {
   console.log(`Viply API running on http://localhost:${port}`)
+  console.log(`Accounts: ${AUTH_MODE === 'supabase' ? 'Supabase Auth (email confirmation on)' : 'local files'} · Data: ${STORAGE === 'supabase' ? 'Supabase database' : `files in ${DATA_DIR}`}`)
+  if (STORAGE === 'files' && process.env.NODE_ENV === 'production') {
+    console.warn('⚠ Data is kept in local files. Many hostings erase them on restart. Set up Supabase (see SUPABASE.md) before launch.')
+  }
+  if (AUTH_MODE === 'supabase' && !process.env.APP_URL) console.warn('⚠ Set APP_URL in .env so confirmation and password-reset emails link back to your site.')
   if (MOCK) console.log('MOCK_AI=true — agents return sample answers, no API key used.')
   else if (!process.env.ANTHROPIC_API_KEY) console.warn('⚠ ANTHROPIC_API_KEY is not set. Add it to the .env file.')
   startScheduler()
