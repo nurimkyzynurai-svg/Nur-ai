@@ -1,23 +1,18 @@
+import { isAdminEmail } from './admins.js'
 import { readJSON, updateJSON } from './store.js'
 
 // Free-generation limit, counted on the server per account (data/usage.json).
 // One Create Content run = 1 generation. Each produced Content Plan day = 1 generation.
-// Emails in VITE_ADMIN_EMAILS (the founder/team) have no limit.
+// Emails in ADMIN_EMAILS (the founder/team, see admins.js) have no limit.
 
 const FILE = 'usage.json'
 const num = (v, d) => (Number.isInteger(Number(v)) && Number(v) >= 0 ? Number(v) : d)
 export const FREE_GENERATIONS = num(process.env.FREE_GENERATIONS, 3)
 
-const adminEmails = () =>
-  String(process.env.VITE_ADMIN_EMAILS || '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean)
-
 const reserved = new Map() // userId -> generations currently running (not yet counted)
 
 export async function getUsage(user) {
-  const unlimited = adminEmails().includes(user.email)
+  const unlimited = isAdminEmail(user.email)
   const used = (await readJSON(FILE, {}))[user.id]?.used || 0
   const pending = reserved.get(user.id) || 0
   return { used, limit: FREE_GENERATIONS, remaining: unlimited ? null : Math.max(0, FREE_GENERATIONS - used - pending), unlimited }

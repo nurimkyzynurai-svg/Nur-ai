@@ -78,7 +78,7 @@ The backend (`server/`) is the only place the Anthropic API key is read. It come
   - Every item has source links, and code marks anything without a real source as **Unverified** (`server/research.js`).
   - The Trend, Script, Quality and Director agents get the latest brief. A brief older than 24 hours is refreshed when a client generates content.
 - **Weekly AI & Market Report** for the founder (`src/agents/founderReportAgent.js`). It covers new AI video, voice and image models, competitor updates, platform API changes, and concrete suggestions for Viply.
-- **Market Intel admin tab** (`/admin/market-intel`). It's visible to emails in `VITE_ADMIN_EMAILS` and unlocked with `ADMIN_TOKEN`. It shows reports, briefs, the run log and costs.
+- **Market Intel admin tab** (`/admin/market-intel`). It's visible to emails in `ADMIN_EMAILS` (read only by the server) and unlocked with `ADMIN_TOKEN`. It shows reports, briefs, the run log and costs.
 - **Cost control:** each run has a search cap (`MARKET_BRIEF_MAX_SEARCHES`, `FOUNDER_REPORT_MAX_SEARCHES`) and there's a daily cap on scheduled briefs. Every run records its token and search usage and estimated cost (`server/cost.js`).
 - **Scheduler:** `MARKET_INTEL_SCHEDULER=on` turns on an hourly check that refreshes briefs for combinations used in the last 14 days and writes the weekly report. The default is `off`: briefs are made on demand, and the admin tab has **Refresh now** and **Run now** buttons. The server logs at start whether the scheduler is on or off. Data is saved as JSON in `data/` (git-ignored).
 
@@ -96,6 +96,6 @@ To try the app without an API key, set `MOCK_AI=true` in `.env`. The agents will
 ## Notes
 
 - **Accounts are on the server:** `data/users.json` stores scrypt-hashed passwords, and `data/sessions.json` stores sessions as hashed tokens. All code is in `server/users.js`, so moving to Supabase means rewriting only that file. Brand DNA, plans and generated content still live in the browser. Accounts made with older versions (browser-only) need to sign up again.
-- **Free early access:** each account gets `FREE_GENERATIONS` (default 3) generations, counted on the server in `data/usage.json` (`server/usage.js`). One Create Content run or one Content Plan day counts as one generation. Failed or stopped work isn't counted. Emails in `VITE_ADMIN_EMAILS` have no limit. When the limit is reached, the app shows a friendly message and a **Join early access** button, and the request appears in Market Intel → Feedback.
+- **Free early access:** each account gets `FREE_GENERATIONS` (default 3) generations, counted on the server in `data/usage.json` (`server/usage.js`). One Create Content run or one Content Plan day counts as one generation. Failed or stopped work isn't counted. Emails in `ADMIN_EMAILS` have no limit. This list stays on the server and is never part of the website's code. When the limit is reached, the app shows a friendly message and a **Join early access** button, and the request appears in Market Intel → Feedback.
 - Autopilot schedules one post per day for the next 30 days, based on your niche. Turning it off removes the upcoming autopilot posts and keeps your manual posts.
 - Content for the agents and the pricing plans is in `src/data.js`.

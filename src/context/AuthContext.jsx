@@ -33,12 +33,21 @@ export function AuthProvider({ children }) {
     setUsage(null)
   }, [])
 
+  // Reloads the account and its usage from the server, so details the server decides
+  // (like the team-account mark) stay current for sessions saved earlier.
   const refreshUsage = useCallback(async () => {
-    if (!getSession()) return
+    const current = getSession()
+    if (!current) return
     try {
-      const res = await fetch('/api/usage', { headers: authHeaders() })
+      const res = await fetch('/api/auth/me', { headers: authHeaders() })
       if (res.status === 401) return logout()
-      if (res.ok) setUsage(await res.json())
+      if (res.ok) {
+        const data = await res.json()
+        const next = { ...current, user: data.user }
+        setSession(next)
+        setState(next)
+        setUsage(data.usage)
+      }
     } catch {
       // server unreachable — keep the last known usage
     }

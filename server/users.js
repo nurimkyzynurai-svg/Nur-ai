@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { promisify } from 'node:util'
+import { isAdminEmail } from './admins.js'
 import { readJSON, updateJSON } from './store.js'
 
 // Accounts and sessions. Today: local JSON files (data/users.json, data/sessions.json).
@@ -29,7 +30,7 @@ async function checkPassword(password, stored) {
   return expected.length === key.length && crypto.timingSafeEqual(expected, key)
 }
 
-const publicUser = (u) => ({ id: u.id, name: u.name, email: u.email, plan: u.plan })
+const publicUser = (u) => ({ id: u.id, name: u.name, email: u.email, plan: u.plan, isAdmin: isAdminEmail(u.email) })
 
 export function validateRegistration({ name, email, password, plan } = {}) {
   name = String(name || '').trim()

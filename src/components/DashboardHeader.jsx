@@ -11,12 +11,9 @@ const TABS = [
 ]
 const ADMIN_TAB = ['/admin/market-intel', 'Market Intel', 'Intel']
 
-// Who sees the admin tab. The admin API itself is protected by ADMIN_TOKEN on the server.
-const ADMIN_EMAILS = (import.meta.env.VITE_ADMIN_EMAILS || '')
-  .split(',')
-  .map((e) => e.trim().toLowerCase())
-  .filter(Boolean)
-export const isAdmin = (user) => ADMIN_EMAILS.includes(user?.email?.toLowerCase())
+// Who sees the admin tab: the server marks team accounts (ADMIN_EMAILS in .env), so the list
+// never ships in the website's code. The admin API itself is protected by ADMIN_TOKEN on the server.
+export const isAdmin = (user) => Boolean(user?.isAdmin)
 
 export default function DashboardHeader() {
   const { user, logout } = useAuth()
